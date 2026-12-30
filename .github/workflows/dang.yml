@@ -1,0 +1,46 @@
+# Lấy phim bản nén từ kho zitthenkne/webhoctap2 rồi đăng lên GitHub Pages (kiểu tệp video/mp4, iPhone phát được).
+# Phim chia đều 3 kho phim-hoc-1..3 theo tên tệp; công thức phải giống phimPages() trong features/video-hoc/video-hoc.js.
+# Có phim mới thì chạy lại: gh workflow run dang.yml -R zitthenkne/phim-hoc-1 (rồi -2, -3)
+name: Đăng phim
+on: workflow_dispatch
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: pages
+jobs:
+  dang:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.dang.outputs.page_url }}
+    steps:
+      - name: Tải phần phim của kho này
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KHO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          mkdir site; echo '<!doctype html><meta charset="utf-8"><title>Phim học</title><p>Kho phim của zitthenkne.vercel.app' > site/index.html
+          for tag in study-videos-nhe-v2 study-videos-seek-v1; do
+            gh api --paginate "repos/zitthenkne/webhoctap2/releases/tags/$tag" --jq '.id' > id
+            gh api --paginate "repos/zitthenkne/webhoctap2/releases/$(cat id)/assets?per_page=100" --jq '.[]|.name+" "+.browser_download_url' > "$tag.txt"
+          done
+          # kho cũ chỉ cần 2 phim mà lo-trinh.js trỏ thẳng tới
+          { cat study-videos-nhe-v2.txt; grep '^ho2-tap0[12]-' study-videos-seek-v1.txt; } | grep '\.mp4 ' | sort -u -k1,1 > tat-ca.txt
+          node -e '
+            const n = +process.env.KHO.split("-").pop();
+            for (const d of require("fs").readFileSync("tat-ca.txt", "utf8").trim().split("\n")) {
+              const [ten, link] = d.split(" ");
+              if ([...ten].reduce((a, c) => a + c.charCodeAt(0), 0) % 3 === n - 1) console.log(`url="${link}"\noutput="site/${ten}"`);
+            }' > tai.txt
+          curl -sSfL --retry 3 --parallel --parallel-max 8 -K tai.txt
+          echo "$(ls site/*.mp4 | wc -l)/$(grep -c url= tai.txt) phim, $(du -sm site | cut -f1) MB"
+          test "$(ls site/*.mp4 | wc -l)" = "$(grep -c url= tai.txt)"
+          test "$(du -sm site | cut -f1)" -lt 950
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: dang
